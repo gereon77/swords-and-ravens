@@ -20,11 +20,33 @@ import IngameGameState from "../common/ingame-game-state/IngameGameState";
 import { getTimeDeltaInSeconds } from "../utils/getElapsedSeconds";
 import CancelledGameState from "../common/cancelled-game-state/CancelledGameState";
 
+class GameCapacityError extends Error {
+  constructor() {
+    super("Too many games loaded");
+  }
+}
+
+// Upper bound for simultaneously loaded games; protects the process from running out of memory.
+const maxLoadedGames = (() => {
+  const parsed = parseInt(process.env.MAX_LOADED_GAMES ?? "", 10);
+  return parsed > 0 ? parsed : 120;
+})();
+
+// Idle durations in seconds after which unconnected games are unloaded.
+const THIRTY_SECONDS = 30;
+const TEN_MINUTES = 10 * 60;
+
 export default class GlobalServer {
   server: Server;
+  // Loaded-at time per game, used as idle reference for games that never received a message.
+  gameLoadedAt = new Map<string, Date>();
 
   websiteClient: WebsiteClient;
   loadedGames = new BetterMap<string, EntireGame>();
+
+  // Number of authenticating clients per gameId that are about to be registered on a loaded game.
+  // unloadGame() refuses such games, as they have no connected clients yet.
+  joiningClients = new Map<string, number>();
 
   // In-flight getEntireGame() loads, keyed by gameId. Used to make concurrent loads of the same
   // not-yet-loaded game single-flight (see the comment in getEntireGame() for why this matters).
@@ -147,10 +169,26 @@ export default class GlobalServer {
       }
 
       // Get the game the user wants to authenticate to
-      const entireGame = await this.getEntireGame(gameId);
+      let entireGame: EntireGame | null;
+      try {
+        entireGame = await this.getJoinableGame(gameId);
+      } catch (e) {
+        if (e instanceof GameCapacityError) {
+          // 1013 = "Try Again Later"
+          client.close(1013, "Server at capacity, please try again later");
+          return;
+        }
+        throw e;
+      }
 
       if (!entireGame) {
         console.warn("Authentication with a wrong gameId");
+        return;
+      }
+
+      // The socket may have closed while the game was loading; don't register it, as a stale
+      // connected client would block the game from ever being unloaded.
+      if (client.readyState != WebSocket.OPEN) {
         return;
       }
 
@@ -175,7 +213,11 @@ export default class GlobalServer {
       // In case a user plays for another player, make sure to register the original request user
       // to the game as well to avoid chat messages from unknown users
       if (!entireGame.users.has(requestUserId)) {
-        const requestUserData = await this.websiteClient.getUser(requestUserId);
+        // The client isn't registered yet, so the game would look idle and could be evicted
+        // while we wait; keep it loaded until the client is registered below.
+        const requestUserData = await this.whileJoining(entireGame.id, () =>
+          this.websiteClient.getUser(requestUserId)
+        );
         if (requestUserData) {
           entireGame.addUser(
             requestUserData.id,
@@ -488,6 +530,34 @@ export default class GlobalServer {
     });
   }
 
+  async whileJoining<T>(gameId: string, action: () => Promise<T>): Promise<T> {
+    this.joiningClients.set(gameId, (this.joiningClients.get(gameId) ?? 0) + 1);
+    try {
+      return await action();
+    } finally {
+      const remaining = (this.joiningClients.get(gameId) ?? 1) - 1;
+      if (remaining > 0) {
+        this.joiningClients.set(gameId, remaining);
+      } else {
+        this.joiningClients.delete(gameId);
+      }
+    }
+  }
+
+  // Returns the loaded game for an authenticating client. Awaiting getEntireGame() gives the
+  // capacity eviction in it a chance to unload a loaded game that has no clients yet, which would
+  // leave the caller with a detached instance (no save/broadcast handlers). Retry in that case.
+  private async getJoinableGame(gameId: string): Promise<EntireGame | null> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const entireGame = await this.getEntireGame(gameId);
+      if (!entireGame || this.loadedGames.get(gameId) === entireGame) {
+        return entireGame;
+      }
+    }
+
+    throw new GameCapacityError();
+  }
+
   async getEntireGame(gameId: string): Promise<EntireGame | null> {
     // Check if it has already been loaded
     if (this.loadedGames.has(gameId)) {
@@ -514,6 +584,21 @@ export default class GlobalServer {
     const existingLoad = this.gameLoads.get(gameId);
     if (existingLoad) {
       return existingLoad;
+    }
+
+    if (this.loadedGames.size + this.gameLoads.size >= maxLoadedGames) {
+      // Under memory pressure evict every game that is idle for at least 30 seconds
+      this.unloadIdleGames(THIRTY_SECONDS);
+      if (this.loadedGames.size + this.gameLoads.size >= maxLoadedGames) {
+        console.error(
+          `Refusing to load game ${gameId}: ${this.loadedGames.size} loaded and ${this.gameLoads.size} loading games (max ${maxLoadedGames})`
+        );
+        Sentry.captureMessage(
+          `Game load refused, ${this.loadedGames.size} games loaded (max ${maxLoadedGames})`,
+          "warning" as Sentry.Severity
+        );
+        throw new GameCapacityError();
+      }
     }
 
     const loadPromise = this.loadEntireGame(gameId);
@@ -588,6 +673,7 @@ export default class GlobalServer {
 
     console.log("Game loaded: " + gameId);
     this.loadedGames.set(gameId, entireGame);
+    this.gameLoadedAt.set(gameId, new Date());
 
     return entireGame;
   }
@@ -860,6 +946,10 @@ export default class GlobalServer {
       return;
     }
 
+    if ((this.joiningClients.get(entireGame.id) ?? 0) > 0) {
+      return;
+    }
+
     console.log("Unloading game " + entireGame.id);
 
     if (!entireGame.onSaveGame) {
@@ -887,30 +977,43 @@ export default class GlobalServer {
     entireGame.onGetUser = undefined;
 
     this.loadedGames.delete(entireGame.id);
+    this.gameLoadedAt.delete(entireGame.id);
+  }
+
+  // Unloads inactive games. Without `minIdleSeconds`, pbem games are unloaded after 30 seconds
+  // and other games after 10 minutes. unloadGame() still refuses games with connected clients
+  // and running live-clock games, so these thresholds only apply to games nobody is connected to.
+  unloadIdleGames(minIdleSeconds?: number): void {
+    const now = new Date();
+
+    this.loadedGames.values.forEach((game) => {
+      const lastActivity =
+        game.lastMessageReceivedAt ?? this.gameLoadedAt.get(game.id);
+      if (!lastActivity) {
+        return;
+      }
+      const idleSeconds = getTimeDeltaInSeconds(now, lastActivity);
+      const threshold =
+        minIdleSeconds ??
+        (game.gameSettings.pbem ? THIRTY_SECONDS : TEN_MINUTES);
+      if (idleSeconds >= threshold) {
+        try {
+          this.unloadGame(game);
+        } catch (e) {
+          Sentry.captureException(e);
+        }
+      }
+    });
   }
 
   async runBackgroundTasks(): Promise<void> {
     while (true) {
       await sleep(3 * 60 * 1000);
 
-      const now = new Date();
-
-      // Unload inactive games:
-      this.loadedGames.values
-        .filter((game) => game.lastMessageReceivedAt != null)
-        .forEach((game) => {
-          const secondsSinceLastIncomingMessage = getTimeDeltaInSeconds(
-            now,
-            game.lastMessageReceivedAt as Date
-          );
-          if (
-            (game.gameSettings.pbem && secondsSinceLastIncomingMessage >= 60) ||
-            (!game.gameSettings.pbem &&
-              secondsSinceLastIncomingMessage >= 20 * 60)
-          ) {
-            this.unloadGame(game);
-          }
-        });
+      this.unloadIdleGames();
+      console.log(
+        `Loaded games: ${this.loadedGames.size} (max ${maxLoadedGames})`
+      );
     }
   }
 }

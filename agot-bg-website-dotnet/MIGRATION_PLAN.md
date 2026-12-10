@@ -1302,10 +1302,24 @@ Follow-up work after first getting the app running locally end-to-end:
   `ScenarioCatalogTests`). Game duration is intentionally not shown (no reliable data without
   reading `SerializedGame`'s game log).
 
+- **Game-entry rate limits and account usage**: `/play`, `/Games`, and `/MyGames` have
+  configurable per-account limits, with game-list POST actions unaffected. Admin Usage shows
+  approximately 24 hours of per-account request and play-page counts in minute buckets; the
+  migration starts collecting these counts at deployment. Direct game-server WebSocket loads do
+  not pass through or count as website play-page requests.
+
 ## 15. Roadmap / follow-ups (as of 2026-09-16)
 
 Kept up to date here so a fresh session can answer "what's next" immediately without having to
 re-derive it. Update this section whenever priorities shift or an item is completed.
+
+### Game-server memory protection (done)
+The website's play-page limit can be bypassed by direct WebSocket connections, so `GlobalServer`
+now caps loaded games (`MAX_LOADED_GAMES`, default 120). At the cap it first evicts games idle for
+>= 30s (never ones with connected clients or running live clocks), and otherwise refuses the load,
+reports to Sentry and closes the socket with code 1013 (retry later). Games that never received a
+message are evicted by load time, closed sockets are no longer registered after async
+authentication, and the loaded-game count is logged every cleanup cycle.
 
 ### Before go-live (blocking rollout, see §11/§12)
 1. **Facebook OIDC** — needs a Meta developer app + app review (privacy policy URL, business

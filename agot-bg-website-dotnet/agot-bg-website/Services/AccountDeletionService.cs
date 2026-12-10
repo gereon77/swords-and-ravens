@@ -1,5 +1,7 @@
+using agot_bg_website.Data;
 using agot_bg_website.Domain;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 
 namespace agot_bg_website.Services;
 
@@ -14,6 +16,7 @@ namespace agot_bg_website.Services;
 /// </summary>
 public class AccountDeletionService(
     UserManager<ApplicationUser> userManager,
+    ApplicationDbContext db,
     ILogger<AccountDeletionService> logger
 )
 {
@@ -85,6 +88,9 @@ public class AccountDeletionService(
         user.IsDeleted = true;
         user.DeletedAt = DateTimeOffset.UtcNow;
 
+        db.UserUsageMetrics.RemoveRange(
+            await db.UserUsageMetrics.Where(m => m.UserId == user.Id).ToListAsync()
+        );
         var result = await userManager.UpdateAsync(user);
         if (result.Succeeded)
         {

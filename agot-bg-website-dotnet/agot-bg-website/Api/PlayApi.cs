@@ -1,6 +1,7 @@
 using System.Text.Json;
 using agot_bg_website.Data;
 using agot_bg_website.Domain;
+using agot_bg_website.Infrastructure;
 using agot_bg_website.Infrastructure.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -31,7 +32,9 @@ public static class PlayApi
 
     public static RouteGroupBuilder MapPlayApi(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/play").RequireAuthorization();
+        var group = app.MapGroup("/play")
+            .RequireAuthorization()
+            .RequireRateLimiting(RequestRateLimiting.PlayPolicy);
 
         group.MapGet(
             "/{gameId:guid}/{userId:guid?}",

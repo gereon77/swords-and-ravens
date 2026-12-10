@@ -24,6 +24,8 @@ internal sealed class UsageMetricsCollector
     [
         "statistics",
         "profiles",
+        "game-lists",
+        "play",
         "public-api",
         "other-api",
         "other",

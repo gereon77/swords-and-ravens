@@ -56,6 +56,8 @@ internal sealed class UsageMetricsMiddleware(RequestDelegate next)
         {
             RequestRateLimiting.StatisticsPolicy => "statistics",
             RequestRateLimiting.UserPagePolicy => "profiles",
+            RequestRateLimiting.GameListsPolicy => "game-lists",
+            RequestRateLimiting.PlayPolicy => "play",
             RequestRateLimiting.PublicGamesPolicy => "public-api",
             _ when context.Request.Path.StartsWithSegments("/api/public") => "public-api",
             _ when context.Request.Path.StartsWithSegments("/api") => "other-api",

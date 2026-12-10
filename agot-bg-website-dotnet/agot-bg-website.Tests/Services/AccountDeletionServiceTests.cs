@@ -45,6 +45,7 @@ public class AccountDeletionServiceTests : IDisposable
         _userManager = _provider.GetRequiredService<UserManager<ApplicationUser>>();
         _sut = new AccountDeletionService(
             _userManager,
+            _db,
             NullLogger<AccountDeletionService>.Instance
         );
     }
@@ -84,6 +85,16 @@ public class AccountDeletionServiceTests : IDisposable
     public async Task DeleteAccount_StripsPiiAndFlagsAsDeleted()
     {
         var user = await CreateUserAsync();
+        _db.UserUsageMetrics.Add(
+            new UserUsageMetric
+            {
+                UserId = user.Id,
+                Minute = DateTimeOffset.UtcNow,
+                Requests = 12,
+                PlayRequests = 4,
+            }
+        );
+        await _db.SaveChangesAsync();
         var originalGameToken = user.GameToken;
 
         var result = await _sut.DeleteAccountAsync(user);
@@ -111,6 +122,7 @@ public class AccountDeletionServiceTests : IDisposable
         Assert.True(stored.IsDeleted);
         Assert.Null(stored.UsageHour);
         Assert.Equal(0, stored.UsageRequests);
+        Assert.Empty(await _db.UserUsageMetrics.Where(m => m.UserId == user.Id).ToListAsync());
     }
 
     [Theory]

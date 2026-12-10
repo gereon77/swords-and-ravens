@@ -9,6 +9,8 @@ public sealed class RequestRateLimitSettings
     public bool Enabled { get; set; } = true;
     public int StatisticsPerMinute { get; set; } = 10;
     public int UserPagesPerMinute { get; set; } = 10;
+    public int GameListsPerMinute { get; set; } = 10;
+    public int PlayPerMinute { get; set; } = 10;
     public int PublicGamesPerMinute { get; set; } = 60;
     public int StatisticsConcurrency { get; set; } = 4;
 }
@@ -17,6 +19,8 @@ public static class RequestRateLimiting
 {
     public const string StatisticsPolicy = "statistics";
     public const string UserPagePolicy = "user-page";
+    public const string GameListsPolicy = "game-lists";
+    public const string PlayPolicy = "play";
     public const string PublicGamesPolicy = "public-games";
 
     public static void Configure(RateLimiterOptions options, RequestRateLimitSettings settings)
@@ -24,6 +28,8 @@ public static class RequestRateLimiting
         if (
             settings.StatisticsPerMinute <= 0
             || settings.UserPagesPerMinute <= 0
+            || settings.GameListsPerMinute <= 0
+            || settings.PlayPerMinute <= 0
             || settings.PublicGamesPerMinute <= 0
             || settings.StatisticsConcurrency <= 0
         )
@@ -103,6 +109,18 @@ public static class RequestRateLimiting
         options.AddPolicy(
             UserPagePolicy,
             context => PerMinute(settings, UserKey(context), settings.UserPagesPerMinute)
+        );
+        options.AddPolicy(
+            GameListsPolicy,
+            context =>
+                HttpMethods.IsGet(context.Request.Method)
+                || HttpMethods.IsHead(context.Request.Method)
+                    ? PerMinute(settings, UserKey(context), settings.GameListsPerMinute)
+                    : RateLimitPartition.GetNoLimiter("game-list-actions")
+        );
+        options.AddPolicy(
+            PlayPolicy,
+            context => PerMinute(settings, UserKey(context), settings.PlayPerMinute)
         );
         options.AddPolicy(
             PublicGamesPolicy,

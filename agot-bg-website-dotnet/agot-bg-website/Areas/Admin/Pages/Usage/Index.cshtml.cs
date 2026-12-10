@@ -7,12 +7,12 @@ namespace agot_bg_website.Areas.Admin.Pages.Usage;
 
 public class IndexModel(ApplicationDbContext db, IConfiguration configuration) : PageModel
 {
-    public sealed record UserUsage(Guid Id, string? UserName, long Requests);
+    public sealed record UserUsage(Guid Id, string? UserName, long Requests, long PlayRequests);
 
     public bool Enabled => configuration.GetValue("UsageMetrics:Enabled", true);
     public IReadOnlyList<UsageMetric> Metrics { get; private set; } = [];
     public IReadOnlyList<UserUsage> ActiveUsers { get; private set; } = [];
-    public DateTimeOffset CurrentHour { get; private set; }
+    public DateTimeOffset AccountUsageSince { get; private set; }
 
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
@@ -24,22 +24,39 @@ public class IndexModel(ApplicationDbContext db, IConfiguration configuration) :
             .ToListAsync(cancellationToken);
 
         var now = DateTimeOffset.UtcNow;
-        CurrentHour = new DateTimeOffset(
+        var currentMinute = new DateTimeOffset(
             now.Year,
             now.Month,
             now.Day,
             now.Hour,
-            0,
+            now.Minute,
             0,
             TimeSpan.Zero
         );
-        ActiveUsers = await db
-            .Users.AsNoTracking()
-            .Where(u => !u.IsDeleted && u.UsageHour == CurrentHour && u.UsageRequests > 0)
-            .OrderByDescending(u => u.UsageRequests)
-            .ThenBy(u => u.Id)
-            .Take(50)
-            .Select(u => new UserUsage(u.Id, u.UserName, u.UsageRequests))
+        AccountUsageSince = currentMinute.AddHours(-24);
+        ActiveUsers = await AccountUsageQuery(db, AccountUsageSince, currentMinute)
             .ToListAsync(cancellationToken);
     }
+
+    internal static IQueryable<UserUsage> AccountUsageQuery(
+        ApplicationDbContext db,
+        DateTimeOffset since,
+        DateTimeOffset currentMinute
+    ) =>
+        db
+            .UserUsageMetrics.AsNoTracking()
+            .Where(m => !m.User.IsDeleted && m.Minute >= since && m.Minute <= currentMinute)
+            .GroupBy(m => new { m.UserId, m.User.UserName })
+            .Select(g => new
+            {
+                Id = g.Key.UserId,
+                g.Key.UserName,
+                Requests = g.Sum(m => m.Requests),
+                PlayRequests = g.Sum(m => m.PlayRequests),
+            })
+            .OrderByDescending(u => u.PlayRequests)
+            .ThenByDescending(u => u.Requests)
+            .ThenBy(u => u.Id)
+            .Take(50)
+            .Select(u => new UserUsage(u.Id, u.UserName, u.Requests, u.PlayRequests));
 }

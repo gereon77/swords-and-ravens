@@ -34,6 +34,8 @@ namespace agot_bg_website.Data
 
         public DbSet<UsageMetricBatch> UsageMetricBatches => Set<UsageMetricBatch>();
 
+        public DbSet<UserUsageMetric> UserUsageMetrics => Set<UserUsageMetric>();
+
         public override int SaveChanges(bool acceptAllChangesOnSuccess)
         {
             ProtectUsageCounters();
@@ -104,6 +106,17 @@ namespace agot_bg_website.Data
             {
                 batch.HasKey(b => b.Id);
                 batch.HasIndex(b => b.CreatedAt);
+            });
+
+            builder.Entity<UserUsageMetric>(metric =>
+            {
+                metric.HasKey(m => new { m.UserId, m.Minute });
+                metric.HasIndex(m => m.Minute);
+                metric
+                    .HasOne(m => m.User)
+                    .WithMany()
+                    .HasForeignKey(m => m.UserId)
+                    .OnDelete(DeleteBehavior.Cascade);
             });
 
             builder.Entity<ApplicationUser>(user =>

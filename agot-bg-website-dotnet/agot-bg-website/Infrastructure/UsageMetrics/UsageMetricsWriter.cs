@@ -105,6 +105,18 @@ internal sealed class UsageMetricsWriter(
                         .SetProperty(u => u.UsageRequests, 0),
                 cancellationToken
             );
+        var accountCutoff = new DateTimeOffset(
+            now.Year,
+            now.Month,
+            now.Day,
+            now.Hour,
+            now.Minute,
+            0,
+            TimeSpan.Zero
+        ).AddHours(-24);
+        await db
+            .UserUsageMetrics.Where(m => m.Minute < accountCutoff || m.User.IsDeleted)
+            .ExecuteDeleteAsync(cancellationToken);
         var cutoff = now.UtcDateTime.AddDays(-7);
         await db.UsageMetrics.Where(m => m.Hour < cutoff).ExecuteDeleteAsync(cancellationToken);
         await db

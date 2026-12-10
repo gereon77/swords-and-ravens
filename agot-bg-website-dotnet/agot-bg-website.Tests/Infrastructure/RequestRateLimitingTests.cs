@@ -6,6 +6,7 @@ using agot_bg_website.Infrastructure;
 using agot_bg_website.Pages;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -56,6 +57,28 @@ public class RequestRateLimitingTests
     }
 
     [Fact]
+    public async Task GameEntryAndListingLimitsAreSeparateAndPerUser()
+    {
+        await using var app = CreateApp(new() { GameListsPerMinute = 2, PlayPerMinute = 2 });
+        var invoke = BuildPipeline(app);
+        var game = Guid.NewGuid();
+
+        Assert.Equal(200, (await Request(invoke, "/games", "alice")).Status);
+        Assert.Equal(200, (await Request(invoke, "/mygames", "alice")).Status);
+        Assert.Equal(429, (await Request(invoke, "/games", "alice")).Status);
+        Assert.Equal(200, (await Request(invoke, "/games", "alice", method: "POST")).Status);
+        Assert.Equal(200, (await Request(invoke, $"/play/{game}", "alice")).Status);
+        Assert.Equal(
+            200,
+            (await Request(invoke, $"/play/{game}/{Guid.NewGuid()}", "alice")).Status
+        );
+        Assert.Equal(429, (await Request(invoke, $"/play/{Guid.NewGuid()}", "alice")).Status);
+        Assert.Equal(200, (await Request(invoke, "/mygames", "bob")).Status);
+        Assert.Equal(200, (await Request(invoke, $"/play/{game}", "bob")).Status);
+        Assert.Equal(200, (await Request(invoke, "/statistics", "alice")).Status);
+    }
+
+    [Fact]
     public async Task DisabledLimitsDoNotRejectRequests()
     {
         await using var app = CreateApp(new() { Enabled = false, PublicGamesPerMinute = 1 });
@@ -67,6 +90,9 @@ public class RequestRateLimitingTests
             Assert.Equal(200, (await Request(invoke, "/statistics", "alice")).Status);
             Assert.Equal(200, (await Request(invoke, $"/user/{id}", "alice")).Status);
             Assert.Equal(200, (await Request(invoke, $"/api/public/game/{id}")).Status);
+            Assert.Equal(200, (await Request(invoke, "/games", "alice")).Status);
+            Assert.Equal(200, (await Request(invoke, "/mygames", "alice")).Status);
+            Assert.Equal(200, (await Request(invoke, $"/play/{id}", "alice")).Status);
         }
     }
 
@@ -114,6 +140,10 @@ public class RequestRateLimitingTests
         builder.Services.AddScoped<ApplicationDbContext>(_ =>
             throw new InvalidOperationException()
         );
+        builder
+            .Services.AddIdentityCore<agot_bg_website.Domain.ApplicationUser>()
+            .AddSignInManager();
+        builder.Services.AddAuthorization();
         builder.Services.AddRateLimiter(options =>
             RequestRateLimiting.Configure(options, settings)
         );
@@ -129,6 +159,7 @@ public class RequestRateLimitingTests
         app.Use(
             async (context, next) =>
             {
+                context.RequestServices = app.Services;
                 var endpoint = context.GetEndpoint();
                 if (endpoint is not null)
                 {
@@ -148,11 +179,13 @@ public class RequestRateLimitingTests
                 await next();
             }
         );
+        app.UseAuthorization();
         app.UseRateLimiter();
         app.UseEndpoints(endpoints =>
         {
             endpoints.MapRazorPages();
             endpoints.MapPublicApi();
+            endpoints.MapPlayApi();
             endpoints.MapGet("/unlimited", () => "ok");
         });
         return ((IApplicationBuilder)app).Build();
@@ -163,11 +196,17 @@ public class RequestRateLimitingTests
         string RetryAfter,
         string ContentType,
         string Body
-    )> Request(RequestDelegate invoke, string path, string? user = null, string ip = "192.0.2.1")
+    )> Request(
+        RequestDelegate invoke,
+        string path,
+        string? user = null,
+        string ip = "192.0.2.1",
+        string method = "GET"
+    )
     {
         var context = new DefaultHttpContext();
         context.Request.Path = path;
-        context.Request.Method = "GET";
+        context.Request.Method = method;
         context.Connection.RemoteIpAddress = IPAddress.Parse(ip);
         context.Response.Body = new MemoryStream();
         if (user is not null)
