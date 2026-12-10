@@ -31,8 +31,9 @@ Postgres/Redis/SMTP.
 
 `agot-bg-website/appsettings.json` has a `RequestRateLimits` section. Set `Enabled` to `false`
 to disable these limits, or adjust the positive integer thresholds and restart the website. The
-defaults allow ten statistics page requests and ten user profile requests per minute per
-signed-in user (separate limits), and 60 public game API requests per minute per IP. At most four
+defaults allow ten statistics page requests, ten user profile requests, ten combined Games/My Games
+page GET/HEAD requests, and ten play-page requests per minute per signed-in user (separate limits), and
+60 public game API requests per minute per IP. At most four
 statistics requests run concurrently. Windows are fixed one-minute windows, with no request queue;
 rejections return HTTP 429 and a `Retry-After` header when a wait time is known. Page requests show
 a warning; the public API returns JSON.
@@ -57,10 +58,12 @@ Data pending in memory can be lost on a crash or restart, and counts collected d
 outage are attributed to the hour in which they are eventually captured, not their original hours.
 There is no separate Prometheus service or publicly exposed metrics endpoint.
 
-For abuse investigation, the page also lists up to 50 authenticated accounts with the most
-website requests in the current UTC hour, including rate-limited requests. The current-hour count
-is stored on the user row in the same update as last activity and is cleared shortly after the
-hour ends while the website is running; there is no per-user history. Account deletion clears it.
+For abuse investigation, the page also lists up to 50 authenticated accounts over approximately
+the last 24 hours, ordered by play-page requests and then total requests, including rate-limited
+requests. Per-account counts are stored in minute buckets and expire shortly after 24 hours while
+the website is running; account deletion clears them. Counts begin after this feature is deployed.
+Play-page requests are not the same as actual game loads: a client can also connect directly to
+the game server, which is not protected by these website limits.
 Static assets, WebSocket connections and requests denied by authorization are excluded; unauthenticated requests and
 game-server actions cannot be attributed to an account here.
 The switch disables new account counts as well as aggregate collection, but not expiration.

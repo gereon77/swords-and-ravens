@@ -575,6 +575,27 @@ namespace agot_bg_website.Data.Migrations
                     b.ToTable("UsersInRoom");
                 });
 
+            modelBuilder.Entity("agot_bg_website.Domain.UserUsageMetric", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("Minute")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("PlayRequests")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Requests")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("UserId", "Minute");
+
+                    b.HasIndex("Minute");
+
+                    b.ToTable("UserUsageMetrics");
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<System.Guid>", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole<System.Guid>", null)
@@ -720,6 +741,17 @@ namespace agot_bg_website.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Room");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("agot_bg_website.Domain.UserUsageMetric", b =>
+                {
+                    b.HasOne("agot_bg_website.Domain.ApplicationUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("User");
                 });

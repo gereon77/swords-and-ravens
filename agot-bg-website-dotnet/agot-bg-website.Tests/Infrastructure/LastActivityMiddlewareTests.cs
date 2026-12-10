@@ -72,14 +72,15 @@ public class LastActivityMiddlewareTests
             Assert.Contains("\"IsDeleted\"", sql);
             if (enabled)
             {
-                Assert.Contains("\"UsageHour\"", sql);
-                Assert.Contains("\"UsageRequests\"", sql);
-                Assert.Contains("CASE", sql);
+                Assert.Contains("\"UserUsageMetrics\"", sql);
+                Assert.Contains("\"Minute\"", sql);
+                Assert.Contains("\"PlayRequests\"", sql);
+                Assert.Contains("ON CONFLICT", sql);
                 Assert.Contains(" + 1", sql);
             }
             else
             {
-                Assert.DoesNotContain("\"UsageRequests\"", sql);
+                Assert.DoesNotContain("\"UserUsageMetrics\"", sql);
             }
         }
     }
@@ -211,6 +212,53 @@ public class LastActivityMiddlewareTests
     }
 
     [Fact]
+    public async Task PlayRequestsAreCountedSeparatelyIncludingRejections()
+    {
+        var commands = new CaptureCommands();
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddDbContext<ApplicationDbContext>(options =>
+            options
+                .UseNpgsql("Host=unused;Database=unused;Username=unused;Password=unused")
+                .AddInterceptors(new SuppressConnections(), commands)
+        );
+        builder.Services.AddRateLimiter(options =>
+            RequestRateLimiting.Configure(options, new() { PlayPerMinute = 1 })
+        );
+        await using var app = builder.Build();
+        app.UseRouting();
+        app.UseLastActivityTracking(true);
+        app.UseRateLimiter();
+        ((IApplicationBuilder)app).UseEndpoints(endpoints =>
+            endpoints
+                .MapGet("/play/{id}", () => "ok")
+                .RequireRateLimiting(RequestRateLimiting.PlayPolicy)
+        );
+        var pipeline = ((IApplicationBuilder)app).Build();
+        var userId = Guid.NewGuid();
+        for (var i = 0; i < 2; i++)
+        {
+            await using var scope = app.Services.CreateAsyncScope();
+            var context = new DefaultHttpContext
+            {
+                RequestServices = scope.ServiceProvider,
+                User = new ClaimsPrincipal(
+                    new ClaimsIdentity(
+                        [new Claim(ClaimTypes.NameIdentifier, userId.ToString())],
+                        "test"
+                    )
+                ),
+            };
+            context.Request.Path = "/play/123";
+            context.Request.Method = "GET";
+            context.Response.Body = new MemoryStream();
+            await pipeline(context);
+            Assert.Equal(i == 0 ? 200 : 429, context.Response.StatusCode);
+        }
+        Assert.Equal(2, commands.Sql.Count);
+        Assert.All(commands.Parameters, parameters => Assert.Contains(1L, parameters));
+    }
+
+    [Fact]
     public async Task CleanupClearsExpiredAccountCountersWithPostgresSql()
     {
         var commands = new CaptureCommands();
@@ -236,6 +284,10 @@ public class LastActivityMiddlewareTests
         Assert.Contains("\"UsageRequests\" =", sql);
         Assert.Contains(0L, commands.Parameters[index]);
         Assert.Contains("\"UsageHour\" <", sql);
+        Assert.Contains(
+            commands.Sql,
+            command => command.Contains("DELETE FROM \"UserUsageMetrics\"")
+        );
     }
 
     [Fact]

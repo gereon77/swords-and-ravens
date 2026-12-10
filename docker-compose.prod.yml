@@ -80,6 +80,8 @@ services:
       MASTER_API_USERNAME: ${MASTER_API_USERNAME}
       MASTER_API_PASSWORD: ${MASTER_API_PASSWORD}
       SENTRY_DSN: ${SENTRY_DSN:-}
+      # Cap on simultaneously loaded games (GlobalServer.ts); the code default is 120.
+      MAX_LOADED_GAMES: ${MAX_LOADED_GAMES:-120}
     depends_on:
       - website
 

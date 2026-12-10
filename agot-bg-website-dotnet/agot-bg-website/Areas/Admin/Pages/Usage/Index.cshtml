@@ -20,18 +20,20 @@
     Server errors: @requests.Where(m => m.Outcome == "5xx").Sum(m => m.Requests)
 </p>
 
-<h2 class="text-xl font-semibold mb-2">Most active accounts this hour</h2>
-<p class="mb-2">Top 50 authenticated accounts since @Model.CurrentHour.ToString("yyyy-MM-dd HH:mm") UTC,
-    including rate-limited requests, but excluding static assets and WebSocket connections.
-    This does not measure activity on the game server.</p>
+<h2 class="text-xl font-semibold mb-2">Account activity: last 24 hours</h2>
+<p class="mb-2">Top 50 authenticated accounts since approximately @Model.AccountUsageSince.ToString("yyyy-MM-dd HH:mm") UTC,
+    ordered by game-entry requests, then total requests. Counts include rate-limited requests but exclude
+    static assets and WebSocket connections. Game entries count requests to the website's play page,
+    not actual game-server loads or direct game-server connections.</p>
 <div class="overflow-x-auto mb-4">
     <table class="table">
-        <thead><tr><th>Account</th><th>Requests</th></tr></thead>
+        <thead><tr><th>Account</th><th>Game entries</th><th>All requests</th></tr></thead>
         <tbody>
         @foreach (var user in Model.ActiveUsers)
         {
             <tr>
                 <td><a class="link" asp-area="" asp-page="/User" asp-route-id="@user.Id">@(user.UserName ?? "Unknown")</a></td>
+                <td>@user.PlayRequests</td>
                 <td>@user.Requests</td>
             </tr>
         }
@@ -40,7 +42,7 @@
 </div>
 @if (Model.ActiveUsers.Count == 0)
 {
-    <p class="mb-4">No account activity recorded this hour.</p>
+    <p class="mb-4">No account activity recorded in this period.</p>
 }
 
 <h2 class="text-xl font-semibold mb-2">Request categories</h2>
@@ -66,7 +68,7 @@
 <p class="mb-2">CPU is an average of samples; 100% means one fully used CPU core. Memory is the maximum sampled working set.</p>
 <div class="overflow-x-auto">
     <table class="table">
-        <thead><tr><th>Hour (UTC)</th><th>Requests</th><th>Statistics</th><th>Profiles</th><th>Public API</th><th>429</th><th>5xx</th><th>Website CPU</th><th>Website memory</th></tr></thead>
+        <thead><tr><th>Hour (UTC)</th><th>Requests</th><th>Statistics</th><th>Profiles</th><th>Game lists</th><th>Game entries</th><th>Public API</th><th>429</th><th>5xx</th><th>Website CPU</th><th>Website memory</th></tr></thead>
         <tbody>
         @foreach (var hour in Model.Metrics.GroupBy(m => m.Hour).OrderByDescending(g => g.Key))
         {
@@ -76,6 +78,8 @@
                 <td>@hour.Sum(m => m.Requests)</td>
                 <td>@hour.Where(m => m.Category == "statistics").Sum(m => m.Requests)</td>
                 <td>@hour.Where(m => m.Category == "profiles").Sum(m => m.Requests)</td>
+                <td>@hour.Where(m => m.Category == "game-lists").Sum(m => m.Requests)</td>
+                <td>@hour.Where(m => m.Category == "play").Sum(m => m.Requests)</td>
                 <td>@hour.Where(m => m.Category == "public-api").Sum(m => m.Requests)</td>
                 <td>@hour.Where(m => m.Outcome == "429").Sum(m => m.Requests)</td>
                 <td>@hour.Where(m => m.Outcome == "5xx").Sum(m => m.Requests)</td>

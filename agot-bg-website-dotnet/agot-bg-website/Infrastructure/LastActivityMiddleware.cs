@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using agot_bg_website.Data;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace agot_bg_website.Infrastructure;
@@ -47,35 +48,36 @@ public static class LastActivityMiddlewareExtensions
                     var users = db.Users.Where(u => u.Id == userId && !u.IsDeleted);
                     if (usageMetricsEnabled && !context.WebSockets.IsWebSocketRequest)
                     {
-                        var hour = new DateTimeOffset(
+                        var minute = new DateTimeOffset(
                             now.Year,
                             now.Month,
                             now.Day,
                             now.Hour,
-                            0,
+                            now.Minute,
                             0,
                             TimeSpan.Zero
                         );
-                        // A request delayed across an hour boundary must not reset a newer bucket.
-                        await users.ExecuteUpdateAsync(s =>
-                            s.SetProperty(
-                                    u => u.LastActivity,
-                                    u => u.LastActivity > now ? u.LastActivity : now
-                                )
-                                .SetProperty(
-                                    u => u.UsageRequests,
-                                    u =>
-                                        u.UsageHour != null && u.UsageHour >= hour
-                                            ? u.UsageRequests + 1
-                                            : 1
-                                )
-                                .SetProperty(
-                                    u => u.UsageHour,
-                                    u =>
-                                        u.UsageHour != null && u.UsageHour >= hour
-                                            ? u.UsageHour
-                                            : hour
-                                )
+                        var isPlay =
+                            context
+                                .GetEndpoint()
+                                ?.Metadata.GetMetadata<EnableRateLimitingAttribute>()
+                                ?.PolicyName == RequestRateLimiting.PlayPolicy;
+                        var playRequests = isPlay ? 1L : 0L;
+                        await db.Database.ExecuteSqlInterpolatedAsync(
+                            $"""
+                            WITH active_user AS (
+                                UPDATE "AspNetUsers"
+                                SET "LastActivity" = GREATEST("LastActivity", {now})
+                                WHERE "Id" = {userId} AND NOT "IsDeleted"
+                                RETURNING "Id"
+                            )
+                            INSERT INTO "UserUsageMetrics" ("UserId", "Minute", "Requests", "PlayRequests")
+                            SELECT "Id", {minute}, 1, {playRequests} FROM active_user
+                            ON CONFLICT ("UserId", "Minute") DO UPDATE SET
+                                "Requests" = "UserUsageMetrics"."Requests" + 1,
+                                "PlayRequests" = "UserUsageMetrics"."PlayRequests" + EXCLUDED."PlayRequests"
+                            """,
+                            context.RequestAborted
                         );
                     }
                     else

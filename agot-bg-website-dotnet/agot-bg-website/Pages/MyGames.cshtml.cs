@@ -1,11 +1,13 @@
 using agot_bg_website.Data;
 using agot_bg_website.Domain;
+using agot_bg_website.Infrastructure;
 using agot_bg_website.Infrastructure.Auth;
 using agot_bg_website.Services.GameListing;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace agot_bg_website.Pages;
@@ -16,6 +18,7 @@ namespace agot_bg_website.Pages;
 /// <see cref="GameListQueryService"/>, which never loads Game.SerializedGame - see its doc comment.
 /// </summary>
 [Authorize]
+[EnableRateLimiting(RequestRateLimiting.GameListsPolicy)]
 public class MyGamesModel(
     ApplicationDbContext db,
     GameListQueryService gameLists,

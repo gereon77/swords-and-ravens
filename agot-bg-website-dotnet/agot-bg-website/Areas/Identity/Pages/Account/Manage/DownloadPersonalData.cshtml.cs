@@ -3,15 +3,18 @@
 #nullable disable
 
 using System.Text.Json;
+using agot_bg_website.Data;
 using agot_bg_website.Domain;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.EntityFrameworkCore;
 
 namespace agot_bg_website.Areas.Identity.Pages.Account.Manage
 {
     public class DownloadPersonalDataModel(
         UserManager<ApplicationUser> userManager,
+        ApplicationDbContext db,
         ILogger<DownloadPersonalDataModel> logger
     ) : PageModel
     {
@@ -45,6 +48,19 @@ namespace agot_bg_website.Areas.Identity.Pages.Account.Manage
             {
                 personalData.Add(p.Name, p.GetValue(user)?.ToString() ?? "null");
             }
+
+            var usage = await db
+                .UserUsageMetrics.AsNoTracking()
+                .Where(m => m.UserId == user.Id)
+                .OrderBy(m => m.Minute)
+                .Select(m => new
+                {
+                    m.Minute,
+                    m.Requests,
+                    m.PlayRequests,
+                })
+                .ToListAsync();
+            personalData.Add("UserUsageMetrics", JsonSerializer.Serialize(usage));
 
             var logins = await _userManager.GetLoginsAsync(user);
             foreach (var l in logins)
